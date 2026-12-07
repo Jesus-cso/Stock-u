@@ -1,6 +1,4 @@
-// movil.js - Enlace/QR para el escáner del celular
-// En Render: usa la URL pública (HTTPS real) y NO levanta el puerto 3443.
-// En tu PC:  usa https://IP-local:3443 con certificado local.
+
 "use strict";
 
 const fs = require("fs");
@@ -12,48 +10,109 @@ const verificarToken = require("./verificarToken");
 const todos = verificarToken();
 
 const PUERTO_HTTPS = Number(process.env.HTTPS_PORT) || 3443;
-const enRender = Boolean(process.env.RENDER);
+
+const enRender =
+    process.env.RENDER === "true" ||
+    Boolean(process.env.RENDER_EXTERNAL_URL);
 
 let httpsListo = false;
 
 function ipLocal() {
     const redes = os.networkInterfaces();
-    for (const nombre of Object.keys(redes)) {
-        for (const r of redes[nombre] || []) {
-            if (r.family === "IPv4" && !r.internal) return r.address;
+
+    for (const interfaces of Object.values(redes)) {
+        for (const red of interfaces || []) {
+            if (
+                red.family === "IPv4" &&
+                !red.internal &&
+                !red.address.startsWith("169.254.")
+            ) {
+                return red.address;
+            }
         }
     }
+
     return "localhost";
 }
 
-function urlBase() {
-    if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/+$/, "");
-    if (enRender && process.env.RENDER_EXTERNAL_URL) {
-        return process.env.RENDER_EXTERNAL_URL.replace(/\/+$/, "");
+function normalizarUrl(valor) {
+    if (!valor) return null;
+
+    try {
+        const url = new URL(valor);
+
+        if (url.protocol !== "https:" && enRender) {
+            console.error("La URL pública debe utilizar HTTPS.");
+            return null;
+        }
+
+        return url.origin;
+    } catch {
+        console.error("URL pública inválida:", valor);
+        return null;
     }
-    return "https://" + ipLocal() + ":" + PUERTO_HTTPS;
+}
+
+function urlBase() {
+    if (enRender) {
+        const publica = normalizarUrl(
+            process.env.PUBLIC_URL ||
+            process.env.RENDER_EXTERNAL_URL
+        );
+
+        return publica;
+    }
+
+    const publica = normalizarUrl(process.env.PUBLIC_URL);
+
+    if (publica) return publica;
+
+    return `https://${ipLocal()}:${PUERTO_HTTPS}`;
 }
 
 function urlEscaner() {
+    const base = urlBase();
     const token = process.env.ESCANER_TOKEN || "";
-    return urlBase() + "/movil.html" + (token ? "#t=" + encodeURIComponent(token) : "");
+
+    if (!base) return null;
+
+    return (
+        base +
+        "/movil.html" +
+        (token ? "#t=" + encodeURIComponent(token) : "")
+    );
 }
 
-// Rutas auxiliares. Requieren sesión porque la URL incluye la clave del escáner.
 function montar(app) {
     app.get("/movil/info", todos, (req, res) => {
-        res.set("Cache-Control", "no-store");
-        const sinToken = !process.env.ESCANER_TOKEN;
+        res.set({
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "Pragma": "no-cache"
+        });
+
+        const token = process.env.ESCANER_TOKEN || "";
+        const url = urlEscaner();
+
+        if (!token) {
+            return res.status(503).json({
+                error: "Falta configurar ESCANER_TOKEN en el servidor."
+            });
+        }
+
+        if (!url) {
+            return res.status(503).json({
+                error: "No se pudo determinar la dirección pública del escáner."
+            });
+        }
+
         res.json({
-            url: urlEscaner(),
-            // En Render siempre hay HTTPS; en local depende del servidor 3443
+            url,
             https_listo: enRender || httpsListo,
-            advertencia: sinToken ? "Falta definir ESCANER_TOKEN en el servidor" : null
+            entorno: enRender ? "Render" : "Local"
         });
     });
 }
 
-// Solo para ejecución local
 function iniciarHttps(app) {
     if (enRender) return;
 
@@ -61,36 +120,42 @@ function iniciarHttps(app) {
     const keyPath = process.env.SSL_KEY || path.join(dir, "key.pem");
     const certPath = process.env.SSL_CERT || path.join(dir, "cert.pem");
 
-    let opciones = null;
+    let opciones;
 
-    if (fs.existsSync(keyPath) && fs.existsSync(certPath)) {
-        opciones = { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) };
-    } else {
-        // Certificado autofirmado si está instalado el paquete "selfsigned" (npm i selfsigned)
-        try {
-            const selfsigned = require("selfsigned");
-            const pems = selfsigned.generate(
-                [{ name: "commonName", value: ipLocal() }],
-                { days: 365, keySize: 2048 }
+    try {
+        if (!fs.existsSync(keyPath) || !fs.existsSync(certPath)) {
+            console.warn(
+                "HTTPS local desactivado: faltan certs/key.pem y certs/cert.pem."
             );
-            opciones = { key: pems.private, cert: pems.cert };
-        } catch (e) {
-            console.warn("HTTPS local desactivado: no hay certs/key.pem + certs/cert.pem ni el paquete selfsigned.");
             return;
         }
-    }
 
-    const servidor = https.createServer(opciones, app);
+        opciones = {
+            key: fs.readFileSync(keyPath),
+            cert: fs.readFileSync(certPath)
+        };
 
-    servidor.on("error", (err) => {
+        const servidor = https.createServer(opciones, app);
+
+        servidor.on("error", error => {
+            httpsListo = false;
+            console.error("Error HTTPS local:", error.message);
+        });
+
+        servidor.listen(PUERTO_HTTPS, "0.0.0.0", () => {
+            httpsListo = true;
+            console.log(
+                `HTTPS local: https://${ipLocal()}:${PUERTO_HTTPS}`
+            );
+        });
+    } catch (error) {
         httpsListo = false;
-        console.error("Error en el servidor HTTPS:", err.message);
-    });
-
-    servidor.listen(PUERTO_HTTPS, "0.0.0.0", () => {
-        httpsListo = true;
-        console.log("HTTPS local: https://" + ipLocal() + ":" + PUERTO_HTTPS);
-    });
+        console.error("No se pudo iniciar HTTPS local:", error.message);
+    }
 }
 
-module.exports = { montar, iniciarHttps, urlEscaner };
+module.exports = {
+    montar,
+    iniciarHttps,
+    urlEscaner
+};
