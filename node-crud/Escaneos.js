@@ -1,8 +1,10 @@
-﻿
-"use strict";
+﻿"use strict";
 
 const express = require("express");
-const pool = require("./db");
+const dbModule = require("./db");
+
+// Detectar automáticamente cómo exporta la conexión el archivo db.js
+const pool = dbModule.pool || dbModule;
 
 const router = express.Router();
 
