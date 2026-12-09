@@ -1,4 +1,3 @@
-
 "use strict";
 
 const fs = require("fs");
@@ -84,7 +83,7 @@ function urlEscaner() {
 }
 
 function montar(app) {
-    app.get("/movil/info", todos, (req, res) => {
+    app.get(["/conectar-celular", "/movil/info"], todos, (req, res) => {
         res.set({
             "Cache-Control": "no-store, no-cache, must-revalidate",
             "Pragma": "no-cache"
@@ -107,6 +106,10 @@ function montar(app) {
 
         res.json({
             url,
+            ips: [{ ip: new URL(url).hostname, nombre: enRender ? "Internet" : "Red local", url }],
+            httpsListo: enRender || httpsListo,
+            motivo: "faltan los certificados locales.",
+            conClave: true,
             https_listo: enRender || httpsListo,
             entorno: enRender ? "Render" : "Local"
         });

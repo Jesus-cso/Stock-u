@@ -123,7 +123,7 @@
                 estadoConexion("sesion");
                 espera = INTERVALO_SIN_SESION_MS;
             } else {
-                const res = await fetch(BASE + "/escaneos?desde=" + (ultimoId ?? 0), {
+                const res = await fetch(BASE + (ultimoId === null ? "/escaneos?inicio=1" : "/escaneos?desde=" + ultimoId), {
                     headers: cabecerasAuth()
                 });
 
@@ -138,11 +138,7 @@
                     estadoConexion(true);
 
                     if (ultimoId === null) {
-                        // Primera vez: ignorar lo que ya estaba pendiente antes de abrir la pantalla
-                        ultimoId = data.ultimo;
-                    } else if (data.ultimo < ultimoId) {
-                        // El servidor se reinició y sus ids empezaron de nuevo
-                        ultimoId = 0;
+                        ultimoId = data.ultimo_id;
                     } else {
                         for (const e of data.escaneos) {
                             ultimoId = Math.max(ultimoId, e.id);
@@ -216,7 +212,7 @@
 
         tarjeta.appendChild(el("h3", "font-size:18px;margin:0 0 6px", "Conectar celular"));
         tarjeta.appendChild(el("p", "font-size:13px;color:#475569;line-height:1.5;margin:0 0 12px",
-            "Conecta el celular a la misma WiFi que esta PC y escanea este código con su cámara normal."));
+            "Escanea este código con la cámara normal del celular."));
 
         const zona = el("div", "display:flex;flex-direction:column;align-items:center;gap:10px");
         zona.appendChild(el("p", "font-size:13px;color:#475569", "Buscando la dirección de esta PC…"));
@@ -293,8 +289,8 @@
         mostrar(seleccionada);
 
         zona.appendChild(el("p", "font-size:12px;color:#64748B;line-height:1.5;text-align:center",
-            "La primera vez el celular dirá «conexión no segura»: toca Avanzado → Continuar. " +
-            "Es normal en una red local. Después permite la cámara."));
+            "Después permite el uso de la cámara. " +
+            (datos.entorno === "Render" ? "" : "En red local usa la misma WiFi y acepta el aviso de seguridad.")));
 
         if (datos.conClave) {
             zona.appendChild(el("p", "font-size:12px;color:#64748B;text-align:center",

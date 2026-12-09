@@ -61,6 +61,12 @@ router.get("/", async (req, res) => {
         const pool = await getPool();
         await asegurarTabla(pool);
 
+        // Primera consulta de la PC: solo el último ID, sin escaneos antiguos.
+        if (req.query.inicio === "1") {
+            const max = await pool.query("SELECT COALESCE(MAX(id_escaneo), 0) AS id FROM escaneos");
+            return res.json({ ok: true, escaneos: [], ultimo_id: Number(max.rows[0].id) });
+        }
+
         const valor = req.query.desde ?? "0";
 
         if (!/^\d+$/.test(String(valor))) {
